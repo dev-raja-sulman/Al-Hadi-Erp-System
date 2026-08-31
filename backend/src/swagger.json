@@ -1,0 +1,178 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Al-Hadi Institute API",
+    "version": "1.0.0",
+    "description": "API Documentation for the Al-Hadi Institute ERP Backend"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3001/api",
+      "description": "Local Development Server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "summary": "Login User",
+        "tags": ["Auth"],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": { "type": "string" },
+                  "password": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Successful login" }
+        }
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "summary": "Refresh JWT Token",
+        "tags": ["Auth"],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "New tokens generated" }
+        }
+      }
+    },
+    "/admin/classes/calendar": {
+      "get": {
+        "summary": "Get Admin Calendar Classes",
+        "tags": ["Admin"],
+        "responses": {
+          "200": { "description": "Returns calendar events" }
+        }
+      }
+    },
+    "/admin/classes/{id}/reschedule": {
+      "put": {
+        "summary": "Reschedule a class",
+        "tags": ["Admin"],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scheduledStartTime": { "type": "string", "format": "date-time" },
+                  "scheduledEndTime": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Class rescheduled" }
+        }
+      }
+    },
+    "/admin/classes/{id}": {
+      "delete": {
+        "summary": "Cancel (delete) a class",
+        "tags": ["Admin"],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Class cancelled" }
+        }
+      }
+    },
+    "/teacher/classes/today": {
+      "get": {
+        "summary": "Get Teacher's Classes for Today",
+        "tags": ["Teacher"],
+        "parameters": [
+          { "in": "query", "name": "timezone", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "List of today's classes" }
+        }
+      }
+    },
+    "/teacher/classes/{id}/complete": {
+      "patch": {
+        "summary": "Mark class as complete",
+        "tags": ["Teacher"],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Class marked complete" }
+        }
+      }
+    },
+    "/student/attendance-history": {
+      "get": {
+        "summary": "Get Student Attendance History",
+        "tags": ["Student"],
+        "responses": {
+          "200": { "description": "Paginated attendance history" }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "summary": "Get all notifications",
+        "tags": ["Notifications"],
+        "responses": {
+          "200": { "description": "Paginated list of notifications" }
+        }
+      }
+    },
+    "/recordings/{id}/access": {
+      "get": {
+        "summary": "Generate Access Link for Recording",
+        "tags": ["Recordings"],
+        "parameters": [
+          { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Returns a signed view URL" }
+        }
+      }
+    }
+  }
+}

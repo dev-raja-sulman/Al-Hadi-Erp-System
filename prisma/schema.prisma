@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum ClassStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  MISSED
+  CANCELLED
+}
+
+enum NotificationType {
+  CLASS_REMINDER
+  CLASS_UPDATE
+  ATTENDANCE_ALERT
+  MISSED_CLASS_ADMIN  // Admin dashboard feed entry when a student misses a class
+  SYSTEM_ANNOUNCEMENT
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String?   @unique
+  username            String?   @unique
+  passwordHash        String?
+  fullName            String
+  role                Role
+  isFirstLogin        Boolean   @default(true)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  refreshToken        String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  teacherProfile TeacherProfile?
+  studentProfile StudentProfile?
+
+  createdClasses ClassSession[] @relation("ClassCreatedBy")
+  auditLogs      AuditLog[]     @relation("AuditLogActor")
+  notifications  Notification[]
+
+  @@index([email])
+  @@index([username])
+  @@index([role])
+  @@map("users")
+}
+
+model TeacherProfile {
+  id             String  @id @default(uuid())
+  userId         String  @unique
+  user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialization String?
+  phoneNumber    String?
+  timezone       String // IANA timezone string, e.g. "Asia/Karachi"
+  notes          String?
+
+  students StudentTeacher[]
+  classes  ClassSession[]
+  logs     TeacherSessionLog[]
+
+  @@index([userId])
+  @@map("teacher_profiles")
+}
+
+model StudentProfile {
+  id               String  @id @default(uuid())
+  userId           String  @unique
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phoneNumber      String?
+  country          String?
+  timezone         String // IANA timezone string, e.g. "Asia/Karachi"
+  enrolledCourse   String?
+  subscriptionPlan String?
+
+  teachers StudentTeacher[]
+  classes  ClassStudent[]
+
+  @@index([userId])
+  @@map("student_profiles")
+}
+
+// Explicit Many-to-Many relationship table for students and teachers (and subjects)
+model StudentTeacher {
+  id        String         @id @default(uuid())
+  studentId String
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  teacherId String
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  subject    String? // e.g., "Mathematics", "Physics"
+  assignedAt DateTime @default(now())
+
+  @@unique([studentId, teacherId, subject])
+  @@index([studentId])
+  @@index([teacherId])
+  @@map("student_teachers")
+}
+
+// Represents scheduled class sessions
+model ClassSession {
+  id    String  @id @default(uuid())
+  title String?
+
+  teacherId String
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id])
+
+  scheduledStartTime DateTime @db.Timestamptz
+  scheduledEndTime   DateTime @db.Timestamptz
+
+  googleMeetLink String?
+  status         ClassStatus @default(SCHEDULED)
+
+  createdById String
+  createdBy   User   @relation("ClassCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  students      ClassStudent[]
+  teacherLog    TeacherSessionLog?
+  notifications Notification[]
+  recordings    Recording[]
+
+  // Composite index for querying upcoming/today's classes per teacher efficiently
+  @@index([teacherId, scheduledStartTime])
+  // Index for global queries on start time
+  @@index([scheduledStartTime])
+  @@index([status])
+  @@map("classes")
+}
+
+// Stores Google Drive recording metadata discovered by the recording sync job
+model Recording {
+  id             String       @id @default(uuid())
+  classSessionId String
+  classSession   ClassSession @relation(fields: [classSessionId], references: [id], onDelete: Cascade)
+
+  driveFileId    String       @unique // Google Drive file ID — used for idempotent upserts
+  fileName       String
+  mimeType       String       // e.g. "video/mp4"
+  fileSizeBytes  BigInt?
+  shareableLink  String       // "Anyone with link" or domain-restricted link
+  durationMs     BigInt?      // Recording duration in milliseconds, if available from Drive metadata
+  recordedAt     DateTime?    // The file's createdTime in Drive (≈ when the recording started)
+
+  // Retention policy fields
+  flaggedForDeletion Boolean  @default(false)
+  flaggedAt          DateTime?
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([classSessionId])
+  @@index([flaggedForDeletion]) // To quickly query flagged recordings
+  @@map("recordings")
+}
+
+// Join table for group classes (or individual) mapping students to a ClassSession
+model ClassStudent {
+  id             String       @id @default(uuid())
+  classSessionId String
+  classSession   ClassSession @relation(fields: [classSessionId], references: [id], onDelete: Cascade)
+
+  studentId String
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  attendance      String    @default("ABSENT") // PRESENT, ABSENT, PARTIAL, EXCUSED
+  joinedAt        DateTime?
+  leftAt          DateTime?
+  durationMinutes Int       @default(0)
+
+  @@unique([classSessionId, studentId])
+  // Index for a specific student's classes
+  @@index([studentId])
+  @@index([classSessionId])
+  @@map("class_students")
+}
+
+model TeacherSessionLog {
+  id             String       @id @default(uuid())
+  classSessionId String       @unique
+  classSession   ClassSession @relation(fields: [classSessionId], references: [id], onDelete: Cascade)
+
+  teacherId String
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id])
+
+  startedAt       DateTime?
+  endedAt         DateTime?
+  durationMinutes Int       @default(0)
+  status          String    @default("PENDING") // CONDUCTED, MISSED, CANCELLED
+
+  @@index([teacherId])
+  @@map("teacher_session_logs")
+}
+
+// Audit Logs for tracking system changes
+model AuditLog {
+  id      String  @id @default(uuid())
+  actorId String?
+  actor   User?   @relation("AuditLogActor", fields: [actorId], references: [id])
+
+  actionType  String // e.g., 'CREATE', 'UPDATE', 'DELETE'
+  targetTable String // e.g., 'ClassSession', 'User'
+  targetId    String // The ID of the affected record
+  changes     Json?  @db.JsonB // JSON diff or payload of changes
+
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([targetTable, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// System notifications for reminders and updates
+model Notification {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type    NotificationType
+  title   String
+  message String
+  isRead  Boolean          @default(false)
+
+  relatedClassId String?
+  relatedClass   ClassSession? @relation(fields: [relatedClassId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  // Composite index precisely targeting unread notification count queries for dashboards
+  @@index([userId, isRead])
+  @@index([createdAt])
+  // Idempotency: prevent duplicate notifications of the same type for the same user+class.
+  // A second INSERT with the same (userId, type, relatedClassId) will be ignored by createMany skipDuplicates.
+  @@unique([userId, type, relatedClassId])
+  @@map("notifications")
+}
+
+// Logs failed background jobs (e.g. recording sync failures) for manual review
+model FailedJob {
+  id             String    @id @default(uuid())
+  jobName        String    // e.g., 'recording_sync'
+  errorMessage   String    @db.Text
+  errorStack     String?   @db.Text
+  payload        Json?     @db.JsonB // Any context payload (like driveFileId or classSessionId)
+  status         String    @default("PENDING") // PENDING, RESOLVED, IGNORED
+  resolvedAt     DateTime?
+  
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status])
+  @@index([jobName])
+  @@map("failed_jobs")
+}
+model SystemSetting {
+  id                      String @id @default("singleton")
+  instituteName           String @default("Al-Hadi Institute")
+  supportEmail            String @default("support@alhadi.edu")
+  contactNumber           String @default("+123456789")
+  timezone                String @default("UTC")
+  logoUrl                 String?
+
+  defaultClassDuration    Int @default(30)
+  autoAttendanceThreshold Int @default(15)
+
+  updatedAt               DateTime @updatedAt
+  @@map("system_settings")
+}
+
+model Course {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  @@map("courses")
+}
+
+model SubscriptionPlan {
+  id           String   @id @default(uuid())
+  tier         String   @unique // "Silver", "Gold", "Premium"
+  price        Float
+  weeklyLimits Int
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@map("subscription_plans")
+}

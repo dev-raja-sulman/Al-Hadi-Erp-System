@@ -1,0 +1,61 @@
+name: CI Pipeline
+
+on:
+  pull_request:
+    branches:
+      - main
+  # Allow manual trigger
+  workflow_dispatch:
+
+jobs:
+  lint-and-test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Root Dependencies
+        run: npm ci
+
+      - name: Run Linter (Prettier & ESLint)
+        run: npm run lint
+
+      - name: Run Jest Tests
+        run: npm run test
+        env:
+          NODE_ENV: test
+          # Provide mock secrets for tests if needed
+          JWT_SECRET: test_jwt_secret
+          JWT_REFRESH_SECRET: test_refresh_secret
+          RECORDING_TOKEN_SECRET: test_recording_secret
+
+  prisma-checks:
+    name: Prisma Schema Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Prisma CLI
+        run: npm install prisma --no-save
+
+      - name: Validate Prisma Schema
+        run: npx prisma validate --schema=./prisma/schema.prisma
+
+      - name: Check Prisma Schema Formatting
+        run: npx prisma format --schema=./prisma/schema.prisma --check
